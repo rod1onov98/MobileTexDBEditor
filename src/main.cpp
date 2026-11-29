@@ -214,7 +214,9 @@ struct AppState {
     HWND hwnd{};
     Language language{Language::English};
     std::unique_ptr<texdb::TextureDatabase> db;
-    std::vector<size_t> visible;
+    std::vector<size_t> visible;        // entry indices in the order the list shows them
+    texdb::ListSortKey sortKey{texdb::ListSortKey::None}; // list order only, never changes the database
+    bool sortAscending{true};
     size_t selected{InvalidIndex};      // entry shown in the preview
     std::set<size_t> marked;            // entries selected for batch actions
     size_t anchor{InvalidIndex};        // last clicked row, origin for Shift+click
@@ -464,6 +466,9 @@ void rebuildVisible() {
 
         g.visible.push_back(index);
     }
+
+    // Display order only: the entries themselves (and so saved files) keep database order.
+    g.db->sortIndices(g.visible, g.sortKey, g.sortAscending);
 
     // Drop marked entries that the current filter hides, so batch actions only touch what is on screen.
     const std::set<size_t> visibleSet(g.visible.begin(), g.visible.end());
@@ -1157,7 +1162,7 @@ void drawMenuBar() {
 }
 
 void drawTextureTable(ImVec2 tableSize) {
-    constexpr ImGuiTableFlags tableFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
+    constexpr ImGuiTableFlags tableFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate | ImGuiTableFlags_SizingStretchProp;
 
     if (!ImGui::BeginTable("##textures", 4, tableFlags, tableSize)) {
         return;
@@ -1169,6 +1174,29 @@ void drawTextureTable(ImVec2 tableSize) {
     ImGui::TableSetupColumn(tr(g.language, TextId::Alpha), 0, 0.5f);
     ImGui::TableSetupColumn(tr(g.language, TextId::State), 0, 0.9f);
     ImGui::TableHeadersRow();
+
+    // Clicking a header orders the list by that column (click again: reverse, third click:
+    // back to database order). Only the displayed order changes.
+    if (ImGuiTableSortSpecs* sortSpecs = ImGui::TableGetSortSpecs(); sortSpecs && sortSpecs->SpecsDirty) {
+        texdb::ListSortKey key = texdb::ListSortKey::None;
+        bool ascending = true;
+        if (sortSpecs->SpecsCount > 0) {
+            switch (sortSpecs->Specs[0].ColumnIndex) {
+            case 0: key = texdb::ListSortKey::Name; break;
+            case 1: key = texdb::ListSortKey::Size; break;
+            case 2: key = texdb::ListSortKey::Alpha; break;
+            case 3: key = texdb::ListSortKey::State; break;
+            default: break;
+            }
+            ascending = sortSpecs->Specs[0].SortDirection != ImGuiSortDirection_Descending;
+        }
+        g.sortKey = key;
+        g.sortAscending = ascending;
+        if (g.db) {
+            g.db->sortIndices(g.visible, g.sortKey, g.sortAscending);
+        }
+        sortSpecs->SpecsDirty = false;
+    }
 
     if (g.db) {
         for (size_t index : g.visible) {

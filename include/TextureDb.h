@@ -20,6 +20,9 @@ struct ImageRGBA {
     [[nodiscard]] bool hasAlpha() const noexcept;
 };
 
+// Column a texture list can be ordered by. None = the order of the database itself.
+enum class ListSortKey { None, Name, Size, Alpha, State };
+
 struct TextureEntry {
     std::string name;
     std::string line;
@@ -71,6 +74,11 @@ public:
     [[nodiscard]] bool mipModeOf(std::size_t index) const;
     [[nodiscard]] bool isAffiliate(std::size_t index) const;
     [[nodiscard]] bool isModified(std::size_t index) const;
+
+    // Orders a list of entry indices for display only. The entries (and so the saved
+    // files) are never touched. Name sorting is case-insensitive and numeric-aware
+    // ("tex2" before "tex10"); equal keys keep the database order, in both directions.
+    void sortIndices(std::vector<std::size_t>& indices, ListSortKey key, bool ascending) const;
 
     // `sourceFileHash` is hash32 of the imported image file's bytes; it is written as png=.
     // img= is always computed from the RGBA pixels.

@@ -210,6 +210,46 @@ std::string setPropertyAfter(std::string line, const std::string& key, const std
     return line;
 }
 
+// Case-insensitive ASCII compare where digit runs compare by value ("tex2" < "tex10").
+int naturalCompare(const std::string& a, const std::string& b) {
+    const auto lower = [](unsigned char c) { return static_cast<int>(c >= 'A' && c <= 'Z' ? c + 32 : c); };
+    const auto isDigit = [](unsigned char c) { return c >= '0' && c <= '9'; };
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (isDigit(static_cast<unsigned char>(a[i])) && isDigit(static_cast<unsigned char>(b[j]))) {
+            std::size_t ie = i;
+            std::size_t je = j;
+            while (ie < a.size() && isDigit(static_cast<unsigned char>(a[ie]))) ++ie;
+            while (je < b.size() && isDigit(static_cast<unsigned char>(b[je]))) ++je;
+            std::size_t is = i;
+            std::size_t js = j;
+            while (is + 1 < ie && a[is] == '0') ++is; // ignore leading zeros
+            while (js + 1 < je && b[js] == '0') ++js;
+            if (ie - is != je - js) {
+                return (ie - is) < (je - js) ? -1 : 1;
+            }
+            const int c = a.compare(is, ie - is, b, js, je - js);
+            if (c != 0) {
+                return c < 0 ? -1 : 1;
+            }
+            i = ie;
+            j = je;
+            continue;
+        }
+        const int ca = lower(static_cast<unsigned char>(a[i]));
+        const int cb = lower(static_cast<unsigned char>(b[j]));
+        if (ca != cb) {
+            return ca < cb ? -1 : 1;
+        }
+        ++i;
+        ++j;
+    }
+    if (i < a.size()) return 1;
+    if (j < b.size()) return -1;
+    return 0;
+}
+
 uint16_t rd16(const uint8_t* p, Endian e) {
     if (e == Endian::Big) {
         return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
@@ -863,6 +903,53 @@ bool TextureDatabase::mipModeOf(std::size_t index) const {
 bool TextureDatabase::isAffiliate(std::size_t index) const {
     return getProperty(m_entries.at(index).line, "affiliate").has_value();
 }
+void TextureDatabase::sortIndices(std::vector<std::size_t>& indices, ListSortKey key, bool ascending) const {
+    if (key == ListSortKey::None) {
+        std::sort(indices.begin(), indices.end());
+        return;
+    }
+
+    // Same order as the State column shows: new, modified, affiliate, original.
+    const auto stateRank = [this](std::size_t i) {
+        const auto& e = m_entries[i];
+        if (e.originalIndex < 0) return 0;
+        if (e.replacement) return 1;
+        if (isAffiliate(i)) return 2;
+        return 3;
+    };
+
+    // <0, 0, >0 for the chosen column only; direction is applied to this, not to the tie-break.
+    const auto compare = [&](std::size_t a, std::size_t b) -> int {
+        switch (key) {
+        case ListSortKey::Name:
+            return naturalCompare(m_entries[a].name, m_entries[b].name);
+        case ListSortKey::Size: {
+            const std::uint64_t areaA = static_cast<std::uint64_t>(widthOf(a)) * heightOf(a);
+            const std::uint64_t areaB = static_cast<std::uint64_t>(widthOf(b)) * heightOf(b);
+            if (areaA != areaB) return areaA < areaB ? -1 : 1;
+            if (widthOf(a) != widthOf(b)) return widthOf(a) < widthOf(b) ? -1 : 1;
+            if (heightOf(a) != heightOf(b)) return heightOf(a) < heightOf(b) ? -1 : 1;
+            return 0;
+        }
+        case ListSortKey::Alpha:
+            return alphaModeOf(a) == alphaModeOf(b) ? 0 : (alphaModeOf(a) < alphaModeOf(b) ? -1 : 1);
+        case ListSortKey::State:
+            return stateRank(a) == stateRank(b) ? 0 : (stateRank(a) < stateRank(b) ? -1 : 1);
+        case ListSortKey::None:
+            break;
+        }
+        return 0;
+    };
+
+    std::stable_sort(indices.begin(), indices.end(), [&](std::size_t a, std::size_t b) {
+        const int c = compare(a, b);
+        if (c != 0) {
+            return ascending ? c < 0 : c > 0;
+        }
+        return a < b;
+    });
+}
+
 bool TextureDatabase::isModified(std::size_t index) const {
     const auto& e = m_entries.at(index);
     return e.deleted || e.replacement.has_value() || e.originalIndex < 0;
