@@ -72,8 +72,10 @@ public:
     [[nodiscard]] bool isAffiliate(std::size_t index) const;
     [[nodiscard]] bool isModified(std::size_t index) const;
 
-    void replace(std::size_t index, ImageRGBA image);
-    std::size_t add(std::string name, ImageRGBA image);
+    // `sourceFileHash` is hash32 of the imported image file's bytes; it is written as png=.
+    // img= is always computed from the RGBA pixels.
+    void replace(std::size_t index, ImageRGBA image, std::optional<std::uint32_t> sourceFileHash = std::nullopt);
+    std::size_t add(std::string name, ImageRGBA image, std::optional<std::uint32_t> sourceFileHash = std::nullopt);
     void erase(std::size_t index);
 
     [[nodiscard]] ImageRGBA decode(std::size_t index, std::string* sourceDescription = nullptr) const;
@@ -83,6 +85,9 @@ public:
     [[nodiscard]] std::string validationSummary() const;
 
     static std::uint32_t hash32(const std::string& text) noexcept;
+    static std::uint32_t hash32(const std::uint8_t* data, std::size_t size) noexcept;
+    // img= value of a TXT row: hash32 over the RGBA8 pixel bytes of the source image.
+    static std::uint32_t imageHash(const ImageRGBA& image) noexcept;
     static std::uint16_t hash16(const std::string& text) noexcept {
         return static_cast<std::uint16_t>(hash32(text) & 0xFFFF);
     }
@@ -114,8 +119,10 @@ private:
     static std::uint64_t recordSpan(const PlatformInfo& platform, int originalIndex);
     static ImageRGBA decodeRecord(const PlatformInfo& platform, int originalIndex, const std::string& name);
 
-    static std::string makeImageLine(const std::string& name, const ImageRGBA& image, int alphaMode = 2);
-    static std::string updateImageLine(std::string line, const ImageRGBA& image);
+    static std::string makeImageLine(const std::string& name, const ImageRGBA& image, int alphaMode = 2,
+                                     std::optional<std::uint32_t> sourceFileHash = std::nullopt);
+    static std::string updateImageLine(std::string line, const ImageRGBA& image,
+                                       std::optional<std::uint32_t> sourceFileHash = std::nullopt);
 };
 
 } // namespace texdb

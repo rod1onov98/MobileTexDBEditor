@@ -180,6 +180,36 @@ std::string setProperty(std::string line, const std::string& key, const std::str
     return line;
 }
 
+std::string hex8(uint32_t v) {
+    char buf[9]{};
+    static constexpr char digits[] = "0123456789abcdef";
+    for (int i = 7; i >= 0; --i) {
+        buf[i] = digits[v & 0xF];
+        v >>= 4;
+    }
+    return std::string(buf, 8);
+}
+
+// Sets key=value. A missing key is inserted right after `afterKey` (so new rows keep the
+// usual "width height png img ..." order); if that key is absent too, it is appended.
+std::string setPropertyAfter(std::string line, const std::string& key, const std::string& value,
+                             const std::string& afterKey) {
+    if (getProperty(line, key).has_value()) {
+        return setProperty(std::move(line), key, value);
+    }
+    const std::string needle = afterKey + "=";
+    const std::size_t p = line.find(needle);
+    if (p == std::string::npos) {
+        return setProperty(std::move(line), key, value);
+    }
+    std::size_t end = p + needle.size();
+    while (end < line.size() && line[end] != ' ' && line[end] != '\t' && line[end] != '"') {
+        ++end;
+    }
+    line.insert(end, " " + key + "=" + value);
+    return line;
+}
+
 uint16_t rd16(const uint8_t* p, Endian e) {
     if (e == Endian::Big) {
         return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
@@ -678,14 +708,22 @@ bool ImageRGBA::hasAlpha() const noexcept {
     return false;
 }
 
-std::uint32_t TextureDatabase::hash32(const std::string& text) noexcept {
+std::uint32_t TextureDatabase::hash32(const std::uint8_t* data, std::size_t size) noexcept {
     uint32_t h = 0;
-    for (const unsigned char c : text) {
+    for (std::size_t i = 0; i < size; ++i) {
         h += (h << 5);
-        h += static_cast<uint32_t>(c);
+        h += static_cast<uint32_t>(data[i]);
     }
     h += (h >> 5);
     return h;
+}
+
+std::uint32_t TextureDatabase::hash32(const std::string& text) noexcept {
+    return hash32(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+}
+
+std::uint32_t TextureDatabase::imageHash(const ImageRGBA& image) noexcept {
+    return hash32(image.pixels.data(), image.pixels.size());
 }
 
 TextureDatabase TextureDatabase::Open(const std::filesystem::path& txtFile) {
@@ -830,16 +868,31 @@ bool TextureDatabase::isModified(std::size_t index) const {
     return e.deleted || e.replacement.has_value() || e.originalIndex < 0;
 }
 
-std::string TextureDatabase::makeImageLine(const std::string& name, const ImageRGBA& image, int alphaMode) {
+std::string TextureDatabase::makeImageLine(const std::string& name, const ImageRGBA& image, int alphaMode,
+                                           std::optional<std::uint32_t> sourceFileHash) {
     std::ostringstream ss;
-    ss << '"' << name << '"' << " width=" << image.width << " height=" << image.height << " img=00000000 mipmode=0 alphamode=" << alphaMode;
+    ss << '"' << name << '"' << " width=" << image.width << " height=" << image.height;
+    if (sourceFileHash) {
+        ss << " png=" << hex8(*sourceFileHash);
+    }
+    ss << " img=" << hex8(imageHash(image)) << " mipmode=0 alphamode=" << alphaMode;
     return ss.str();
 }
 
-std::string TextureDatabase::updateImageLine(std::string line, const ImageRGBA& image) {
+std::string TextureDatabase::updateImageLine(std::string line, const ImageRGBA& image,
+                                             std::optional<std::uint32_t> sourceFileHash) {
     line = removeProperty(std::move(line), "affiliate");
     line = setProperty(std::move(line), "width", std::to_string(image.width));
     line = setProperty(std::move(line), "height", std::to_string(image.height));
+    // png= / img= fingerprint the source image. A stale png= from the old image would be
+    // wrong, so it is dropped when the new file's hash is not known.
+    if (sourceFileHash) {
+        line = setPropertyAfter(std::move(line), "png", hex8(*sourceFileHash), "height");
+    } else {
+        line = removeProperty(std::move(line), "png");
+    }
+    const std::string imgAfter = getProperty(line, "png").has_value() ? "png" : "height";
+    line = setPropertyAfter(std::move(line), "img", hex8(imageHash(image)), imgAfter);
     line = setProperty(std::move(line), "mipmode", "0");
     if (!getProperty(line, "alphamode")) {
         line = setProperty(std::move(line), "alphamode", "2");
@@ -847,7 +900,7 @@ std::string TextureDatabase::updateImageLine(std::string line, const ImageRGBA& 
     return line;
 }
 
-void TextureDatabase::replace(std::size_t index, ImageRGBA image) {
+void TextureDatabase::replace(std::size_t index, ImageRGBA image, std::optional<std::uint32_t> sourceFileHash) {
     if (!image.valid()) {
         throw std::runtime_error("Replacement image is invalid");
     }
@@ -857,11 +910,11 @@ void TextureDatabase::replace(std::size_t index, ImageRGBA image) {
     if (e.deleted) {
         throw std::runtime_error("Cannot replace a deleted texture");
     }
-    e.line = updateImageLine(e.line, image);
+    e.line = updateImageLine(e.line, image, sourceFileHash);
     e.replacement = std::move(image);
 }
 
-std::size_t TextureDatabase::add(std::string name, ImageRGBA image) {
+std::size_t TextureDatabase::add(std::string name, ImageRGBA image, std::optional<std::uint32_t> sourceFileHash) {
     if (name.empty()) {
         throw std::runtime_error("Texture name is empty");
     }
@@ -880,7 +933,7 @@ std::size_t TextureDatabase::add(std::string name, ImageRGBA image) {
     TextureEntry e;
     e.name = std::move(name);
     e.originalIndex = -1;
-    e.line = makeImageLine(e.name, image, 2);
+    e.line = makeImageLine(e.name, image, 2, sourceFileHash);
     e.replacement = std::move(image);
     m_entries.push_back(std::move(e));
     return m_entries.size() - 1;

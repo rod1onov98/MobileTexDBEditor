@@ -8,6 +8,8 @@
 
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -122,10 +124,26 @@ void SavePNG(const std::filesystem::path& file, const texdb::ImageRGBA& image) {
         throw hrError("Cannot set PNG pixel format", hr);
     }
 
+    // The PNG encoder has no RGBA format: SetPixelFormat switches `fmt` to the closest one it
+    // supports (32bppBGRA). Write the pixels in whatever format it actually chose, otherwise
+    // red and blue end up swapped.
+    std::vector<BYTE> converted;
+    const BYTE* source = image.pixels.data();
+    if (IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGRA)) {
+        converted.assign(image.pixels.begin(), image.pixels.end());
+        for (std::size_t i = 0; i + 3 < converted.size(); i += 4) {
+            std::swap(converted[i], converted[i + 2]);
+        }
+        source = converted.data();
+    }
+    else if (!IsEqualGUID(fmt, GUID_WICPixelFormat32bppRGBA)) {
+        throw std::runtime_error("PNG encoder does not support an RGBA8 compatible pixel format");
+    }
+
     const UINT stride = image.width * 4u;
     hr = frame->WritePixels(image.height, stride,
                             static_cast<UINT>(image.pixels.size()),
-                            const_cast<BYTE*>(image.pixels.data()));
+                            const_cast<BYTE*>(source));
     if (FAILED(hr)) {
         throw hrError("Cannot write PNG pixels", hr);
     }

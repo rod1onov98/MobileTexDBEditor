@@ -18,6 +18,9 @@
 #include <cmath>
 #include <cwctype>
 #include <filesystem>
+#include <cstdint>
+#include <iterator>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -288,6 +291,49 @@ std::optional<std::filesystem::path> pickOpen(const wchar_t* title, const wchar_
         return std::nullopt;
     }
     return std::filesystem::path(pathBuffer);
+}
+
+// Several files at once (Add dialog). One selected file comes back as a full path; several
+// come back as "folder\0file1\0file2\0\0".
+std::vector<std::filesystem::path> pickOpenMany(const wchar_t* title, const wchar_t* filter) {
+    std::vector<wchar_t> pathBuffer(262144, L'\0');
+    OPENFILENAMEW dialog{sizeof(dialog)};
+
+    dialog.hwndOwner = g.hwnd;
+    dialog.lpstrTitle = title;
+    dialog.lpstrFilter = filter;
+    dialog.lpstrFile = pathBuffer.data();
+    dialog.nMaxFile = static_cast<DWORD>(pathBuffer.size());
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_ALLOWMULTISELECT;
+
+    std::vector<std::filesystem::path> result;
+    if (!GetOpenFileNameW(&dialog)) {
+        return result;
+    }
+
+    const std::wstring first(pathBuffer.data());
+    const wchar_t* next = pathBuffer.data() + first.size() + 1;
+    if (*next == L'\0') {
+        result.emplace_back(first);
+        return result;
+    }
+    const std::filesystem::path folder(first);
+    while (*next != L'\0') {
+        const std::wstring name(next);
+        result.push_back(folder / name);
+        next += name.size() + 1;
+    }
+    return result;
+}
+
+// hash32 of the image file's bytes: the png= value of a TXT row.
+std::optional<std::uint32_t> fileHash(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return texdb::TextureDatabase::hash32(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
 }
 
 std::optional<std::filesystem::path> pickSavePng(const std::wstring& suggestedName) {
@@ -601,7 +647,7 @@ void commandReplaceMany() {
         }
 
         try {
-            g.db->replace(index, imageio::LoadRGBA(*file));
+            g.db->replace(index, imageio::LoadRGBA(*file), fileHash(*file));
             ++replaced;
         }
         catch (const std::exception& ex) {
@@ -699,7 +745,7 @@ void commandReplace() {
     }
 
     try {
-        g.db->replace(g.selected, imageio::LoadRGBA(*path));
+        g.db->replace(g.selected, imageio::LoadRGBA(*path), fileHash(*path));
         g.dirty = true;
 
         rebuildVisible();
@@ -711,6 +757,8 @@ void commandReplace() {
         errorBox(ex.what());
     }
 }
+
+void commandDropBatch(const std::vector<std::filesystem::path>& paths);
 
 void commandAdd(const std::filesystem::path* droppedPath = nullptr) {
     if (!g.db) {
@@ -725,7 +773,14 @@ void commandAdd(const std::filesystem::path* droppedPath = nullptr) {
     else {
         const wchar_t filter[] = L"Images (*.png;*.jpg;*.jpeg;*.bmp)\0*.png;*.jpg;*.jpeg;*.bmp\0All files (*.*)\0*.*\0\0";
         const std::wstring title = widen(tr(g.language, TextId::AddDialog));
-        path = pickOpen(title.c_str(), filter);
+        const auto picked = pickOpenMany(title.c_str(), filter);
+        if (picked.size() > 1) {
+            commandDropBatch(picked);
+            return;
+        }
+        if (!picked.empty()) {
+            path = picked.front();
+        }
     }
 
     if (!path) {
@@ -749,10 +804,10 @@ void commandAdd(const std::filesystem::path* droppedPath = nullptr) {
             }
 
             selectedIndex = static_cast<size_t>(existingIndex);
-            g.db->replace(selectedIndex, std::move(image));
+            g.db->replace(selectedIndex, std::move(image), fileHash(*path));
         }
         else {
-            selectedIndex = g.db->add(textureName, std::move(image));
+            selectedIndex = g.db->add(textureName, std::move(image), fileHash(*path));
         }
 
         g.dirty = true;
@@ -1346,12 +1401,12 @@ void commandDropBatch(const std::vector<std::filesystem::path>& paths) {
             const int existing = g.db->findByName(name);
 
             if (existing >= 0) {
-                g.db->replace(static_cast<size_t>(existing), std::move(image));
+                g.db->replace(static_cast<size_t>(existing), std::move(image), fileHash(path));
                 lastIndex = static_cast<size_t>(existing);
                 ++replaced;
             }
             else {
-                lastIndex = g.db->add(name, std::move(image));
+                lastIndex = g.db->add(name, std::move(image), fileHash(path));
                 ++added;
             }
         }
