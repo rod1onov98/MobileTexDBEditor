@@ -77,6 +77,28 @@ texdb::ImageRGBA LoadRGBA(const std::filesystem::path& file) {
     return out;
 }
 
+std::optional<std::pair<std::uint32_t, std::uint32_t>> ReadSize(const std::filesystem::path& file) {
+    try {
+        auto f = factory();
+        ComPtr<IWICBitmapDecoder> decoder;
+        if (FAILED(f->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder))) {
+            return std::nullopt;
+        }
+        ComPtr<IWICBitmapFrameDecode> frame;
+        if (FAILED(decoder->GetFrame(0, &frame))) {
+            return std::nullopt;
+        }
+        UINT w = 0, h = 0;
+        if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0) {
+            return std::nullopt;
+        }
+        return std::make_pair(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+    }
+    catch (...) {
+        return std::nullopt;
+    }
+}
+
 void SavePNG(const std::filesystem::path& file, const texdb::ImageRGBA& image) {
     if (!image.valid()) {
         throw std::runtime_error("Invalid RGBA image");

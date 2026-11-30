@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace texdb {
@@ -75,6 +76,17 @@ public:
     [[nodiscard]] bool isAffiliate(std::size_t index) const;
     [[nodiscard]] bool isModified(std::size_t index) const;
 
+    // Affiliate rows have no image of their own: the game uses the image of another texture.
+    // The texture an affiliate points to (-1 if `index` is not an affiliate or the target is missing).
+    [[nodiscard]] int affiliateTargetOf(std::size_t index) const;
+    // The texture whose image an affiliate finally uses (follows affiliate -> affiliate chains).
+    // -1 if `index` is not an affiliate, or the chain ends at a missing texture.
+    [[nodiscard]] int affiliateRootOf(std::size_t index) const;
+    // Name written in the affiliate= property ("" if `index` is not an affiliate).
+    [[nodiscard]] std::string affiliateTargetName(std::size_t index) const;
+    // All (not deleted) affiliates that point to the texture `index`.
+    [[nodiscard]] std::vector<std::size_t> affiliatesOf(std::size_t index) const;
+
     // Orders a list of entry indices for display only. The entries (and so the saved
     // files) are never touched. Name sorting is case-insensitive and numeric-aware
     // ("tex2" before "tex10"); equal keys keep the database order, in both directions.
@@ -90,6 +102,13 @@ public:
 
     void saveAs(const std::filesystem::path& outputDir) const;
 
+    // Writes the database over its own files (txt, dat, toc, sz, tmb). The new files are built
+    // in a temporary folder first; files whose content did not change are left alone. With
+    // keepBackup, a file that gets replaced is first copied to "<name>.bak", unless such a
+    // backup already exists, so the .bak keeps holding the original. This object still points
+    // into the old dat/toc afterwards: open the database again before using it.
+    void saveInPlace(bool keepBackup = true) const;
+
     [[nodiscard]] std::string validationSummary() const;
 
     static std::uint32_t hash32(const std::string& text) noexcept;
@@ -101,6 +120,10 @@ public:
     }
 
 private:
+    // Entry whose width/height an entry displays: itself, or for an affiliate the texture it
+    // points to (followed through chains). Unresolvable affiliates return `index` (size 0).
+    [[nodiscard]] std::size_t sizeSourceIndex(std::size_t index) const;
+
     struct Row {
         bool isTexture{false};
         int entryIndex{-1};
@@ -121,6 +144,10 @@ private:
     std::string m_baseName;
     std::vector<Row> m_rows;
     std::vector<TextureEntry> m_entries;
+    // name -> first non-deleted entry with that name; built on first lookup, kept up to date by
+    // add(), dropped by erase(). Makes findByName O(1) instead of scanning every entry.
+    mutable std::unordered_map<std::string, std::size_t> m_nameIndex;
+    mutable bool m_nameIndexValid{false};
     std::vector<PlatformInfo> m_platforms;
 
     static RecordHeader readHeader(const PlatformInfo& platform, int originalIndex);

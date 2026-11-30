@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
@@ -872,23 +873,49 @@ TextureDatabase TextureDatabase::Open(const std::filesystem::path& txtFile) {
 }
 
 int TextureDatabase::findByName(const std::string& name) const {
-    for (std::size_t i = 0; i < m_entries.size(); ++i) {
-        if (!m_entries[i].deleted && m_entries[i].name == name) {
-            return static_cast<int>(i);
+    if (!m_nameIndexValid) {
+        m_nameIndex.clear();
+        m_nameIndex.reserve(m_entries.size());
+        for (std::size_t i = 0; i < m_entries.size(); ++i) {
+            if (!m_entries[i].deleted) {
+                m_nameIndex.emplace(m_entries[i].name, i); // first one wins, like a linear scan
+            }
         }
+        m_nameIndexValid = true;
     }
-    return -1;
+    const auto it = m_nameIndex.find(name);
+    return it == m_nameIndex.end() ? -1 : static_cast<int>(it->second);
+}
+
+std::size_t TextureDatabase::sizeSourceIndex(std::size_t index) const {
+    std::size_t current = index;
+    for (int hop = 0; hop < 16; ++hop) {
+        const auto& e = m_entries.at(current);
+        if (e.replacement) {
+            return current;
+        }
+        const auto target = getProperty(e.line, "affiliate");
+        if (!target) {
+            return current;
+        }
+        const int next = findByName(*target);
+        if (next < 0 || static_cast<std::size_t>(next) == current) {
+            return index;
+        }
+        current = static_cast<std::size_t>(next);
+    }
+    return index;
 }
 
 std::uint32_t TextureDatabase::widthOf(std::size_t index) const {
-    const auto& e = m_entries.at(index);
+    const auto& e = m_entries.at(sizeSourceIndex(index));
     if (e.replacement) {
         return e.replacement->width;
     }
     return static_cast<uint32_t>(std::max(0, getIntProperty(e.line, "width", 0)));
 }
 std::uint32_t TextureDatabase::heightOf(std::size_t index) const {
-    const auto& e = m_entries.at(index);
+    const auto& e = m_entries.at(sizeSourceIndex(index));
     if (e.replacement) {
         return e.replacement->height;
     }
@@ -900,6 +927,52 @@ int TextureDatabase::alphaModeOf(std::size_t index) const {
 bool TextureDatabase::mipModeOf(std::size_t index) const {
     return getIntProperty(m_entries.at(index).line, "mipmode", 1) != 0;
 }
+int TextureDatabase::affiliateTargetOf(std::size_t index) const {
+    const auto target = getProperty(m_entries.at(index).line, "affiliate");
+    if (!target) {
+        return -1;
+    }
+    const int found = findByName(*target);
+    return found == static_cast<int>(index) ? -1 : found;
+}
+
+int TextureDatabase::affiliateRootOf(std::size_t index) const {
+    if (!isAffiliate(index)) {
+        return -1;
+    }
+    std::size_t current = index;
+    for (int hop = 0; hop < 16; ++hop) {
+        const int next = affiliateTargetOf(current);
+        if (next < 0) {
+            return -1;
+        }
+        current = static_cast<std::size_t>(next);
+        if (!isAffiliate(current)) {
+            return static_cast<int>(current);
+        }
+    }
+    return -1; // loop
+}
+
+std::string TextureDatabase::affiliateTargetName(std::size_t index) const {
+    return getProperty(m_entries.at(index).line, "affiliate").value_or(std::string());
+}
+
+std::vector<std::size_t> TextureDatabase::affiliatesOf(std::size_t index) const {
+    std::vector<std::size_t> result;
+    const std::string& name = m_entries.at(index).name;
+    for (std::size_t i = 0; i < m_entries.size(); ++i) {
+        if (i == index || m_entries[i].deleted) {
+            continue;
+        }
+        const auto target = getProperty(m_entries[i].line, "affiliate");
+        if (target && *target == name) {
+            result.push_back(i);
+        }
+    }
+    return result;
+}
+
 bool TextureDatabase::isAffiliate(std::size_t index) const {
     return getProperty(m_entries.at(index).line, "affiliate").has_value();
 }
@@ -918,27 +991,37 @@ void TextureDatabase::sortIndices(std::vector<std::size_t>& indices, ListSortKey
         return 3;
     };
 
+    // Sort keys are computed once per entry instead of re-reading the TXT row on every
+    // comparison (sorting tens of thousands of rows would otherwise take a noticeable time).
+    std::vector<std::array<std::uint64_t, 3>> keys;
+    if (key != ListSortKey::Name) {
+        keys.resize(m_entries.size());
+        for (const std::size_t i : indices) {
+            switch (key) {
+            case ListSortKey::Size:
+                keys[i] = {static_cast<std::uint64_t>(widthOf(i)) * heightOf(i), widthOf(i), heightOf(i)};
+                break;
+            case ListSortKey::Alpha:
+                keys[i] = {static_cast<std::uint64_t>(alphaModeOf(i)), 0, 0};
+                break;
+            case ListSortKey::State:
+                keys[i] = {static_cast<std::uint64_t>(stateRank(i)), 0, 0};
+                break;
+            default:
+                break;
+            }
+        }
+    }
+
     // <0, 0, >0 for the chosen column only; direction is applied to this, not to the tie-break.
     const auto compare = [&](std::size_t a, std::size_t b) -> int {
-        switch (key) {
-        case ListSortKey::Name:
+        if (key == ListSortKey::Name) {
             return naturalCompare(m_entries[a].name, m_entries[b].name);
-        case ListSortKey::Size: {
-            const std::uint64_t areaA = static_cast<std::uint64_t>(widthOf(a)) * heightOf(a);
-            const std::uint64_t areaB = static_cast<std::uint64_t>(widthOf(b)) * heightOf(b);
-            if (areaA != areaB) return areaA < areaB ? -1 : 1;
-            if (widthOf(a) != widthOf(b)) return widthOf(a) < widthOf(b) ? -1 : 1;
-            if (heightOf(a) != heightOf(b)) return heightOf(a) < heightOf(b) ? -1 : 1;
+        }
+        if (keys[a] == keys[b]) {
             return 0;
         }
-        case ListSortKey::Alpha:
-            return alphaModeOf(a) == alphaModeOf(b) ? 0 : (alphaModeOf(a) < alphaModeOf(b) ? -1 : 1);
-        case ListSortKey::State:
-            return stateRank(a) == stateRank(b) ? 0 : (stateRank(a) < stateRank(b) ? -1 : 1);
-        case ListSortKey::None:
-            break;
-        }
-        return 0;
+        return keys[a] < keys[b] ? -1 : 1;
     };
 
     std::stable_sort(indices.begin(), indices.end(), [&](std::size_t a, std::size_t b) {
@@ -988,6 +1071,10 @@ std::string TextureDatabase::updateImageLine(std::string line, const ImageRGBA& 
 }
 
 void TextureDatabase::replace(std::size_t index, ImageRGBA image, std::optional<std::uint32_t> sourceFileHash) {
+    if (isAffiliate(index)) {
+        // The game crashes when an affiliate gets an image of its own.
+        throw std::runtime_error("Affiliate textures cannot be replaced (\"" + m_entries.at(index).name + "\" uses the image of \"" + affiliateTargetName(index) + "\")");
+    }
     if (!image.valid()) {
         throw std::runtime_error("Replacement image is invalid");
     }
@@ -1022,12 +1109,18 @@ std::size_t TextureDatabase::add(std::string name, ImageRGBA image, std::optiona
     e.originalIndex = -1;
     e.line = makeImageLine(e.name, image, 2, sourceFileHash);
     e.replacement = std::move(image);
+    const std::size_t newIndex = m_entries.size();
+    const std::string newName = e.name;
     m_entries.push_back(std::move(e));
+    if (m_nameIndexValid) {
+        m_nameIndex.emplace(newName, newIndex);
+    }
     return m_entries.size() - 1;
 }
 
 void TextureDatabase::erase(std::size_t index) {
     m_entries.at(index).deleted = true;
+    m_nameIndexValid = false; // a later duplicate name may now be the match
 }
 
 TextureDatabase::RecordHeader TextureDatabase::readHeader(const PlatformInfo& p, int originalIndex) {
@@ -1141,6 +1234,20 @@ ImageRGBA TextureDatabase::decode(std::size_t index, std::string* sourceDescript
     }
     if (e.originalIndex < 0) {
         throw std::runtime_error("New texture has no image data");
+    }
+
+    if (isAffiliate(index)) {
+        // An affiliate has no record of its own: show the image of the texture it points to.
+        const std::size_t source = sizeSourceIndex(index);
+        if (source == index) {
+            throw std::runtime_error("Affiliate target \"" + affiliateTargetName(index) + "\" was not found");
+        }
+        std::string inner;
+        auto img = decode(source, &inner);
+        if (sourceDescription) {
+            *sourceDescription = "affiliate of \"" + m_entries.at(source).name + "\" / " + inner;
+        }
+        return img;
     }
 
     std::string errors;
@@ -1363,6 +1470,93 @@ void TextureDatabase::saveAs(const std::filesystem::path& outputDir) const {
         if (startsWith(lfn, prefix) && endsWith(lfn, ".tmb")) {
             std::error_code ec;
             std::filesystem::copy_file(de.path(), out / de.path().filename(), std::filesystem::copy_options::overwrite_existing, ec);
+        }
+    }
+}
+
+void TextureDatabase::saveInPlace(bool keepBackup) const {
+    namespace fs = std::filesystem;
+
+    const fs::path stage = m_sourceDir / (".texdb_save_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() {
+            std::error_code ec;
+            fs::remove_all(path, ec);
+        }
+    } cleanup{stage};
+
+    saveAs(stage);
+
+    const auto identical = [](const fs::path& a, const fs::path& b) {
+        std::error_code ec;
+        if (fs::file_size(a, ec) != fs::file_size(b, ec) || ec) {
+            return false;
+        }
+        std::ifstream fa(a, std::ios::binary);
+        std::ifstream fb(b, std::ios::binary);
+        if (!fa || !fb) {
+            return false;
+        }
+        std::array<char, 65536> bufA{};
+        std::array<char, 65536> bufB{};
+        while (fa && fb) {
+            fa.read(bufA.data(), bufA.size());
+            fb.read(bufB.data(), bufB.size());
+            if (fa.gcount() != fb.gcount() || std::memcmp(bufA.data(), bufB.data(), static_cast<std::size_t>(fa.gcount())) != 0) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    struct Item {
+        fs::path staged;
+        fs::path target;
+    };
+    std::vector<Item> items;
+    for (const auto& de : fs::directory_iterator(stage)) {
+        if (!de.is_regular_file()) {
+            continue;
+        }
+        Item item{de.path(), m_sourceDir / de.path().filename()};
+        if (fs::exists(item.target) && identical(item.staged, item.target)) {
+            continue;
+        }
+        items.push_back(std::move(item));
+    }
+
+    // The TXT goes last: it is what the database is opened from.
+    std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
+        const bool aTxt = lowerAscii(a.target.extension().string()) == ".txt";
+        const bool bTxt = lowerAscii(b.target.extension().string()) == ".txt";
+        return !aTxt && bTxt;
+    });
+
+    // All backups first, so the originals are safe before the first file is replaced.
+    if (keepBackup) {
+        for (const auto& item : items) {
+            if (!fs::exists(item.target)) {
+                continue;
+            }
+            fs::path backup = item.target;
+            backup += ".bak";
+            if (!fs::exists(backup)) {
+                std::error_code ec;
+                fs::copy_file(item.target, backup, ec);
+                if (ec) {
+                    throw std::runtime_error("Cannot create backup " + backup.string() + ": " + ec.message());
+                }
+            }
+        }
+    }
+
+    for (const auto& item : items) {
+        std::error_code ec;
+        fs::rename(item.staged, item.target, ec);
+        if (ec) {
+            throw std::runtime_error("Cannot replace " + item.target.string() + ": " + ec.message() +
+                                     (keepBackup ? " (the .bak backups hold the original files)" : ""));
         }
     }
 }

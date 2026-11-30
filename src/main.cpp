@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cwctype>
+#include <cstdio>
 #include <filesystem>
 #include <cstdint>
 #include <iterator>
@@ -37,7 +38,7 @@ constexpr wchar_t WindowClass[] = L"TexDBEditor.ImGui";
 constexpr size_t InvalidIndex = static_cast<size_t>(-1);
 
 enum class Language { English, Russian };
-enum class TextId { AppTitle, File, Open, SaveAs, Exit, Texture, Replace, Add, Export, Delete, View, Fit, ActualSize, Language, English, Russian, Search, Name, Size, Alpha, State, Preview, Properties, NoDatabase, OpenHint, NoSelection,Dimensions, AlphaMode, MipMode, Affiliate, Yes, No, Platforms, PreviewSource, TxtRow, NewState, ModifiedState, AffiliateState, OriginalState, Zoom, About, AboutText, UnsavedTitle, UnsavedText, ExistingTitle, ExistingText, DeleteTitle, DeleteText, SaveComplete, OpenDialog, ReplaceDialog, AddDialog, ExportDialog, FolderDialog, StatusReplaced, StatusAdded, StatusDeleted, StatusSaved, StatusExported, ErrorTitle, DecodeUnavailable, SelectAll, SelectedCount, BatchReplaced, BatchExported, BatchDeleted, BatchMissing, BatchFailed, DeleteManyText, ReplaceFolderDialog, ExportFolderDialog, DropAdded, DropIgnored, DropSameName, DropNew, DropConfirmTitle, DropContinue, DropNoImages };
+enum class TextId { AppTitle, File, Open, Save, SaveAs, Exit, Texture, Replace, Add, Export, Delete, View, Fit, ActualSize, Language, English, Russian, Search, Name, Size, Alpha, State, Preview, Properties, NoDatabase, OpenHint, NoSelection,Dimensions, AlphaMode, MipMode, Affiliate, Yes, No, Platforms, PreviewSource, TxtRow, NewState, ModifiedState, AffiliateState, OriginalState, Zoom, About, AboutText, UnsavedTitle, UnsavedText, ExistingTitle, ExistingText, DeleteTitle, DeleteText, SaveComplete, OpenDialog, ReplaceDialog, AddDialog, ExportDialog, FolderDialog, StatusReplaced, StatusAdded, StatusDeleted, StatusSaved, StatusSavedInPlace, StatusExported, ErrorTitle, DecodeUnavailable, SelectAll, SelectedCount, BatchReplaced, BatchExported, BatchDeleted, BatchMissing, BatchFailed, DeleteManyText, ReplaceFolderDialog, ExportFolderDialog, DropAdded, DropIgnored, DropSameName, DropNew, DropConfirmTitle, DropContinue, DropNoImages, BatchWillReplace, BatchWillAdd, BatchApply, BatchCancel, BatchSizeDiffers, BatchRowHint, AffiliateNoReplace, AffiliateSkipped, BatchBlocked, BatchBlockedHint, UsesImageOf, UsedByAffiliates, GoTo, AndMore, BatchViaAffiliate, BatchViaTip, BatchDuplicateHint, AffiliateRedirected, AffiliateRedirectText, AffiliateRedirectQuestion };
 
 const char* tr(Language lang, TextId id) {
     const bool ru = lang == Language::Russian;
@@ -48,6 +49,8 @@ const char* tr(Language lang, TextId id) {
         return ru ? "Файл" : "File";
     case TextId::Open:
         return ru ? "Открыть базу..." : "Open database...";
+    case TextId::Save:
+        return ru ? "Сохранить" : "Save";
     case TextId::SaveAs:
         return ru ? "Сохранить как..." : "Save As...";
     case TextId::Exit:
@@ -166,6 +169,8 @@ const char* tr(Language lang, TextId id) {
         return ru ? "Текстура помечена на удаление. Исходные файлы не изменены." : "Texture marked for deletion. Source files are untouched.";
     case TextId::StatusSaved:
         return ru ? "База успешно пересобрана" : "Database rebuilt successfully";
+    case TextId::StatusSavedInPlace:
+        return ru ? "База сохранена, резервные копии: *.bak" : "Database saved, backups kept as *.bak";
     case TextId::StatusExported:
         return ru ? "PNG экспортирован" : "PNG exported";
     case TextId::ErrorTitle:
@@ -206,9 +211,65 @@ const char* tr(Language lang, TextId id) {
         return ru ? "Продолжить?" : "Continue?";
     case TextId::DropNoImages:
         return ru ? "Нет изображений PNG, JPG или BMP для добавления" : "No PNG, JPG or BMP images to add";
+    case TextId::BatchWillReplace:
+        return ru ? "Заменить" : "Replace";
+    case TextId::BatchWillAdd:
+        return ru ? "Новых" : "New";
+    case TextId::BatchRowHint:
+        return ru ? "Снимите галочку, чтобы пропустить файл" : "Untick a file to skip it";
+    case TextId::AffiliateNoReplace:
+        return ru ? "Affiliate-текстуры нельзя заменять." : "Affiliate textures cannot be replaced.";
+    case TextId::AffiliateSkipped:
+        return ru ? "affiliate пропущено" : "affiliate skipped";
+    case TextId::BatchBlocked:
+        return ru ? "Заблокировано" : "Blocked";
+    case TextId::BatchBlockedHint:
+        return ru ? "Текстура, которую использует этот affiliate, не найдена:" : "The texture this affiliate uses was not found:";
+    case TextId::BatchViaAffiliate:
+        return ru ? "Через affiliate" : "Via affiliate";
+    case TextId::BatchViaTip:
+        return ru ? "Это имя affiliate. Вместо него заменяется текстура, которую он использует (изменятся и все affiliate, использующие её):" : "This name is an affiliate. The texture it uses is replaced instead (every affiliate that uses it changes too):";
+    case TextId::BatchDuplicateHint:
+        return ru ? "Другой файл уже заменяет эту текстуру:" : "Another file already replaces this texture:";
+    case TextId::AffiliateRedirected:
+        return ru ? "через affiliate" : "via affiliate";
+    case TextId::AffiliateRedirectText:
+        return ru ? "- это affiliate, он использует изображение" : "is an affiliate, it uses the image of";
+    case TextId::AffiliateRedirectQuestion:
+        return ru ? "Заменить эту текстуру новым изображением? Изменятся и все affiliate, которые её используют." : "Replace that texture with this image instead? Every affiliate that uses it changes too.";
+    case TextId::UsesImageOf:
+        return ru ? "Использует изображение" : "Uses image of";
+    case TextId::UsedByAffiliates:
+        return ru ? "Используется в" : "Used by";
+    case TextId::GoTo:
+        return ru ? "Перейти" : "Go to";
+    case TextId::AndMore:
+        return ru ? "ещё" : "more";
+    case TextId::BatchApply:
+        return ru ? "Применить" : "Apply";
+    case TextId::BatchCancel:
+        return ru ? "Отмена" : "Cancel";
+    case TextId::BatchSizeDiffers:
+        return ru ? "Размер отличается от текущей текстуры" : "Size differs from the current texture";
     }
     return "";
 }
+
+// One file of a bulk add/replace that waits for the user's confirmation.
+struct BatchItem {
+    std::string name;             // texture name (file name without extension)
+    std::filesystem::path path;
+    bool replaces{false};         // true: a texture with this name exists, false: new texture
+    std::uint32_t newWidth{0};    // 0 when the image header could not be read
+    std::uint32_t newHeight{0};
+    std::uint32_t currentWidth{0};  // size of the texture that gets replaced (0 for new textures)
+    std::uint32_t currentHeight{0};
+    bool include{true};           // unticked entries are skipped
+    bool viaAffiliate{false};     // the name is an affiliate: the texture it uses gets replaced instead
+    std::string targetName;       // texture that is really replaced (the name itself, or the affiliate's texture)
+    bool blocked{false};          // never applied: target missing, or another file already replaces the same texture
+    bool blockedDuplicate{false}; // blocked because another file replaces the same texture
+};
 
 struct AppState {
     HWND hwnd{};
@@ -217,6 +278,14 @@ struct AppState {
     std::vector<size_t> visible;        // entry indices in the order the list shows them
     texdb::ListSortKey sortKey{texdb::ListSortKey::None}; // list order only, never changes the database
     bool sortAscending{true};
+    std::vector<size_t> selectedAffiliates; // affiliates that use the selected texture
+    bool scrollToSelected{};
+    size_t pendingGoTo{static_cast<size_t>(-1)}; // texture to jump to at the start of the next frame
+    bool applyBatchRequested{};                  // bulk add confirmed: apply at the start of the next frame
+    std::vector<BatchItem> batchItems; // bulk add/replace waiting for confirmation
+    size_t batchIgnored{};
+    bool batchActive{};
+    bool batchOpenRequested{};
     size_t selected{InvalidIndex};      // entry shown in the preview
     std::set<size_t> marked;            // entries selected for batch actions
     size_t anchor{InvalidIndex};        // last clicked row, origin for Shift+click
@@ -481,6 +550,7 @@ void selectTexture(size_t index) {
     }
 
     g.selected = index;
+    g.selectedAffiliates = g.db->affiliatesOf(index);
     releasePreview();
 
     try {
@@ -557,6 +627,19 @@ void selectOnly(size_t index) {
     g.marked.insert(index);
     g.anchor = index;
     selectTexture(index);
+}
+
+// Selects a texture from anywhere (e.g. the texture an affiliate uses) and scrolls the list to it.
+void goToTexture(size_t index) {
+    if (!g.db || index >= g.db->entries().size()) {
+        return;
+    }
+    if (std::find(g.visible.begin(), g.visible.end(), index) == g.visible.end()) {
+        g.search[0] = 0; // it is hidden by the search filter
+        rebuildVisible();
+    }
+    selectOnly(index);
+    g.scrollToSelected = true;
 }
 
 void selectAllVisible() {
@@ -641,9 +724,14 @@ void commandReplaceMany() {
     size_t replaced = 0;
     size_t missing = 0;
     size_t failed = 0;
+    size_t affiliates = 0;
     std::string lastError;
 
     for (size_t index : actionTargets()) {
+        if (g.db->isAffiliate(index)) {
+            ++affiliates; // affiliates cannot be replaced
+            continue;
+        }
         const std::string name = g.db->entries()[index].name;
         const auto file = findReplacementFile(*folder, name);
         if (!file) {
@@ -671,6 +759,9 @@ void commandReplaceMany() {
     }
 
     g.status = batchStatus(TextId::BatchReplaced, replaced, missing, failed);
+    if (affiliates > 0) {
+        g.status += " | " + std::to_string(affiliates) + " " + tr(g.language, TextId::AffiliateSkipped);
+    }
     if (failed > 0) {
         errorBox(lastError);
     }
@@ -741,6 +832,11 @@ void commandReplace() {
         return;
     }
 
+    if (g.db->isAffiliate(g.selected)) {
+        errorBox(std::string(tr(g.language, TextId::AffiliateNoReplace)) + "\n\n" + tr(g.language, TextId::UsesImageOf) + ": " + g.db->affiliateTargetName(g.selected));
+        return;
+    }
+
     const wchar_t filter[] = L"Images (*.png;*.jpg;*.jpeg;*.bmp)\0*.png;*.jpg;*.jpeg;*.bmp\0All files (*.*)\0*.*\0\0";
     const std::wstring title = widen(tr(g.language, TextId::ReplaceDialog));
     const auto path = pickOpen(title.c_str(), filter);
@@ -764,6 +860,8 @@ void commandReplace() {
 }
 
 void commandDropBatch(const std::vector<std::filesystem::path>& paths);
+void drawBatchConfirm();
+void applyBatch();
 
 void commandAdd(const std::filesystem::path* droppedPath = nullptr) {
     if (!g.db) {
@@ -797,6 +895,30 @@ void commandAdd(const std::filesystem::path* droppedPath = nullptr) {
         const std::string textureName = narrowUtf8(path->stem().wstring());
         const int existingIndex = g.db->findByName(textureName);
         size_t selectedIndex = 0;
+
+        if (existingIndex >= 0 && g.db->isAffiliate(static_cast<size_t>(existingIndex))) {
+            // Affiliates cannot be replaced (it crashes the game): offer to replace the texture they use.
+            const int root = g.db->affiliateRootOf(static_cast<size_t>(existingIndex));
+            if (root < 0) {
+                errorBox(std::string(tr(g.language, TextId::BatchBlockedHint)) + " " + g.db->affiliateTargetName(static_cast<size_t>(existingIndex)));
+                return;
+            }
+
+            const size_t rootIndex = static_cast<size_t>(root);
+            const std::string question = "\"" + textureName + "\" " + tr(g.language, TextId::AffiliateRedirectText) + " \"" +
+                                         g.db->entries()[rootIndex].name + "\".\n\n" + tr(g.language, TextId::AffiliateRedirectQuestion);
+            const std::wstring title = widen(tr(g.language, TextId::ExistingTitle));
+            if (MessageBoxW(g.hwnd, widen(question).c_str(), title.c_str(), MB_YESNO | MB_ICONQUESTION) != IDYES) {
+                return;
+            }
+
+            g.db->replace(rootIndex, std::move(image), fileHash(*path));
+            g.dirty = true;
+            rebuildVisible();
+            selectTexture(rootIndex);
+            g.status = tr(g.language, TextId::StatusReplaced);
+            return;
+        }
 
         if (existingIndex >= 0) {
             const std::wstring text = widen(tr(g.language, TextId::ExistingText));
@@ -879,6 +1001,58 @@ void commandExport() {
 
         imageio::SavePNG(*outputPath, image);
         g.status = std::string(tr(g.language, TextId::StatusExported)) + ": " + narrowUtf8(outputPath->wstring());
+    }
+    catch (const std::exception& ex) {
+        errorBox(ex.what());
+    }
+}
+
+// Writes the changes over the database's own files (originals are kept as *.bak), then loads the
+// result again so the list matches what is on disk. Search text, sort order and the selected
+// texture are kept.
+void commandSave() {
+    if (!g.db) {
+        return;
+    }
+
+    const std::filesystem::path txtPath = g.db->sourceTxt();
+    std::string selectedName;
+    if (g.selected != InvalidIndex && g.selected < g.db->entries().size()) {
+        selectedName = g.db->entries()[g.selected].name;
+    }
+    const std::string search = g.search;
+
+    try {
+        g.db->saveInPlace(true);
+    }
+    catch (const std::exception& ex) {
+        errorBox(ex.what());
+        return;
+    }
+
+    try {
+        auto database = std::make_unique<texdb::TextureDatabase>(texdb::TextureDatabase::Open(txtPath));
+        g.db = std::move(database);
+        g.dirty = false;
+        g.selected = InvalidIndex;
+        g.marked.clear();
+        g.anchor = InvalidIndex;
+        std::snprintf(g.search, sizeof(g.search), "%s", search.c_str());
+
+        releasePreview();
+        rebuildVisible();
+
+        size_t toSelect = g.visible.empty() ? InvalidIndex : g.visible.front();
+        for (size_t index : g.visible) {
+            if (g.db->entries()[index].name == selectedName) {
+                toSelect = index;
+                break;
+            }
+        }
+        if (toSelect != InvalidIndex) {
+            selectTexture(toSelect);
+        }
+        g.status = tr(g.language, TextId::StatusSavedInPlace);
     }
     catch (const std::exception& ex) {
         errorBox(ex.what());
@@ -1006,6 +1180,40 @@ void drawProperties() {
     drawRow(tr(g.language, TextId::Affiliate), g.db->isAffiliate(g.selected) ? tr(g.language, TextId::Yes) : tr(g.language, TextId::No));
     drawRow(tr(g.language, TextId::State), stateText(g.selected));
 
+    if (g.db->isAffiliate(g.selected)) {
+        // An affiliate has no image of its own: it uses the image of another texture.
+        const int target = g.db->affiliateTargetOf(g.selected);
+        drawRow(tr(g.language, TextId::UsesImageOf), g.db->affiliateTargetName(g.selected));
+        if (target >= 0) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton((std::string(tr(g.language, TextId::GoTo)) + "##gotoTarget").c_str())) {
+                g.pendingGoTo = static_cast<size_t>(target); // after this frame: the preview is already drawn
+                return;
+            }
+        }
+    }
+    else if (!g.selectedAffiliates.empty()) {
+        // Affiliates that use this texture.
+        ImGui::TextDisabled("%s (%zu)", tr(g.language, TextId::UsedByAffiliates), g.selectedAffiliates.size());
+        constexpr size_t maxShown = 8;
+        for (size_t i = 0; i < g.selectedAffiliates.size() && i < maxShown; ++i) {
+            const size_t affiliate = g.selectedAffiliates[i];
+            if (affiliate >= g.db->entries().size() || g.db->entries()[affiliate].deleted) {
+                continue;
+            }
+            ImGui::PushID(static_cast<int>(affiliate));
+            if (ImGui::Selectable(g.db->entries()[affiliate].name.c_str())) {
+                ImGui::PopID();
+                g.pendingGoTo = affiliate;
+                return;
+            }
+            ImGui::PopID();
+        }
+        if (g.selectedAffiliates.size() > maxShown) {
+            ImGui::TextDisabled("+ %zu %s", g.selectedAffiliates.size() - maxShown, tr(g.language, TextId::AndMore));
+        }
+    }
+
     std::string platforms;
     for (const auto& platform : g.db->platforms()) {
         if (!platforms.empty()) {
@@ -1096,6 +1304,10 @@ void drawMenuBar() {
     if (ImGui::BeginMenu(tr(g.language, TextId::File))) {
         if (ImGui::MenuItem(tr(g.language, TextId::Open), "Ctrl+O")) {
             commandOpen();
+        }
+
+        if (ImGui::MenuItem(tr(g.language, TextId::Save), "Ctrl+S", false, g.db != nullptr)) {
+            commandSave();
         }
 
         if (ImGui::MenuItem(tr(g.language, TextId::SaveAs), "Ctrl+Shift+S", false, g.db != nullptr)) {
@@ -1199,31 +1411,44 @@ void drawTextureTable(ImVec2 tableSize) {
     }
 
     if (g.db) {
-        for (size_t index : g.visible) {
-            const auto& entry = g.db->entries()[index];
-
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::PushID(static_cast<int>(index));
-
-            if (ImGui::Selectable(entry.name.c_str(), g.marked.count(index) != 0, ImGuiSelectableFlags_SpanAllColumns)) {
-                const ImGuiIO& io = ImGui::GetIO();
-                handleRowClick(index, io.KeyCtrl, io.KeyShift);
+        // Only the rows that are actually on screen are submitted. Submitting every row of a big
+        // database each frame (and reading its TXT properties) is what made large databases crawl.
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(g.visible.size()));
+        if (g.scrollToSelected) {
+            // make sure the row we want to scroll to is submitted even when it is off screen
+            const auto it = std::find(g.visible.begin(), g.visible.end(), g.selected);
+            if (it != g.visible.end()) {
+                clipper.IncludeItemByIndex(static_cast<int>(it - g.visible.begin()));
             }
+        }
+        while (clipper.Step()) {
+            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                const size_t index = g.visible[static_cast<size_t>(row)];
+                const auto& entry = g.db->entries()[index];
 
-            ImGui::PopID();
+                ImGui::TableNextRow();
+                if (g.scrollToSelected && index == g.selected) {
+                    ImGui::SetScrollHereY(0.5f);
+                    g.scrollToSelected = false;
+                }
+                ImGui::TableSetColumnIndex(0);
+                ImGui::PushID(static_cast<int>(index));
+                if (ImGui::Selectable(entry.name.c_str(), g.marked.count(index) != 0, ImGuiSelectableFlags_SpanAllColumns)) {
+                    const ImGuiIO& io = ImGui::GetIO();
+                    handleRowClick(index, io.KeyCtrl, io.KeyShift);
+                }
+                ImGui::PopID();
 
-            ImGui::TableSetColumnIndex(1);
-            ImGui::Text("%u x %u", g.db->widthOf(index), g.db->heightOf(index));
-
-            ImGui::TableSetColumnIndex(2);
-            ImGui::Text("%d", g.db->alphaModeOf(index));
-
-            ImGui::TableSetColumnIndex(3);
-            ImGui::TextUnformatted(stateText(index));
+                ImGui::TableSetColumnIndex(1);
+                ImGui::Text("%u x %u", g.db->widthOf(index), g.db->heightOf(index));
+                ImGui::TableSetColumnIndex(2);
+                ImGui::Text("%d", g.db->alphaModeOf(index));
+                ImGui::TableSetColumnIndex(3);
+                ImGui::TextUnformatted(stateText(index));
+            }
         }
     }
-
     ImGui::EndTable();
 }
 
@@ -1259,6 +1484,17 @@ void drawTextureActions() {
 }
 
 void drawUI() {
+    // Changes that replace the preview texture run here, before anything is drawn this frame.
+    if (g.applyBatchRequested) {
+        g.applyBatchRequested = false;
+        applyBatch();
+    }
+    if (g.pendingGoTo != InvalidIndex) {
+        const size_t target = g.pendingGoTo;
+        g.pendingGoTo = InvalidIndex;
+        goToTexture(target);
+    }
+
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -1280,6 +1516,11 @@ void drawUI() {
 
     if (ImGui::Button(tr(g.language, TextId::Open))) {
         commandOpen();
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button(tr(g.language, TextId::Save)) && g.db) {
+        commandSave();
     }
 
     ImGui::SameLine();
@@ -1320,6 +1561,7 @@ void drawUI() {
     else {
         ImGui::TextDisabled("%s", g.status.c_str());
     }
+    drawBatchConfirm();
     ImGui::End();
 }
 
@@ -1372,8 +1614,10 @@ bool isImageExtension(const std::wstring& extension) {
 
 // Several files dropped at once: files whose name matches an existing texture replace it,
 // the others are added. Asks once for the whole batch, showing both counts.
+// Collects the files of a bulk add/replace and asks the user to confirm them in a list that
+// shows which textures get replaced and which are new. Nothing changes until "Apply".
 void commandDropBatch(const std::vector<std::filesystem::path>& paths) {
-    if (!g.db) {
+    if (!g.db || g.batchActive) {
         return;
     }
 
@@ -1394,47 +1638,121 @@ void commandDropBatch(const std::vector<std::filesystem::path>& paths) {
         return;
     }
 
-    size_t sameName = 0;
-    size_t newCount = 0;
+    g.batchItems.clear();
     for (const auto& [name, path] : files) {
-        if (g.db->findByName(name) >= 0) {
-            ++sameName;
+        BatchItem item;
+        item.name = name;
+        item.path = path;
+        item.targetName = name;
+        int existing = g.db->findByName(name);
+        if (existing >= 0 && g.db->isAffiliate(static_cast<size_t>(existing))) {
+            // Affiliates cannot be replaced (it crashes the game). The texture they use is replaced instead.
+            const int root = g.db->affiliateRootOf(static_cast<size_t>(existing));
+            if (root >= 0) {
+                item.viaAffiliate = true;
+                item.targetName = g.db->entries()[static_cast<size_t>(root)].name;
+                existing = root;
+            }
+            else {
+                item.blocked = true; // dangling affiliate: nothing to replace
+                item.include = false;
+                item.targetName = g.db->affiliateTargetName(static_cast<size_t>(existing));
+                existing = -1;
+                item.replaces = true;
+            }
         }
-        else {
-            ++newCount;
+        item.replaces = item.replaces || existing >= 0;
+        if (existing >= 0) {
+            item.currentWidth = g.db->widthOf(static_cast<size_t>(existing));
+            item.currentHeight = g.db->heightOf(static_cast<size_t>(existing));
+        }
+        if (const auto size = imageio::ReadSize(path)) {
+            item.newWidth = size->first;
+            item.newHeight = size->second;
+        }
+        g.batchItems.push_back(std::move(item));
+    }
+    // Two files must not replace the same texture (e.g. "smoke" and its affiliate "smokeII_3"):
+    // a file named exactly like the texture wins, otherwise the first one by name.
+    {
+        std::map<std::string, size_t> winner;
+        for (size_t i = 0; i < g.batchItems.size(); ++i) {
+            const BatchItem& item = g.batchItems[i];
+            if (item.blocked || !item.replaces) {
+                continue;
+            }
+            const auto it = winner.find(item.targetName);
+            if (it == winner.end() || (g.batchItems[it->second].viaAffiliate && !item.viaAffiliate)) {
+                winner[item.targetName] = i;
+            }
+        }
+        for (size_t i = 0; i < g.batchItems.size(); ++i) {
+            BatchItem& item = g.batchItems[i];
+            if (item.blocked || !item.replaces) {
+                continue;
+            }
+            if (winner[item.targetName] != i) {
+                item.blocked = true;
+                item.blockedDuplicate = true;
+                item.include = false;
+            }
         }
     }
 
-    const std::string summary =
-        std::to_string(sameName) + " " + tr(g.language, TextId::DropSameName) + "\n" +
-        std::to_string(newCount) + " " + tr(g.language, TextId::DropNew) + "\n" +
-        (ignored > 0 ? std::to_string(ignored) + " " + tr(g.language, TextId::DropIgnored) + "\n" : std::string()) +
-        tr(g.language, TextId::DropContinue);
+    // Same wording and order idea as the main list: replaced textures first, then new ones.
+    // Blocked files come last.
+    const auto rank = [](const BatchItem& item) { return item.blocked ? 2 : (item.replaces ? 0 : 1); };
+    std::stable_sort(g.batchItems.begin(), g.batchItems.end(),
+                     [&rank](const BatchItem& a, const BatchItem& b) { return rank(a) < rank(b); });
+    g.batchIgnored = ignored;
+    g.batchActive = true;
+    g.batchOpenRequested = true;
+}
 
-    const std::wstring text = widen(summary);
-    const std::wstring title = widen(tr(g.language, TextId::DropConfirmTitle));
-    if (MessageBoxW(g.hwnd, text.c_str(), title.c_str(), MB_YESNO | MB_ICONQUESTION) != IDYES) {
+void cancelBatch() {
+    g.batchItems.clear();
+    g.batchIgnored = 0;
+    g.batchActive = false;
+}
+
+// Applies the confirmed (ticked) entries of the pending bulk add/replace.
+void applyBatch() {
+    if (!g.db) {
+        cancelBatch();
         return;
     }
 
+    const size_t ignored = g.batchIgnored;
     size_t replaced = 0;
     size_t added = 0;
     size_t failed = 0;
     size_t lastIndex = InvalidIndex;
     std::string lastError;
 
-    for (const auto& [name, path] : files) {
+    size_t blocked = 0;
+    size_t viaAffiliate = 0;
+    for (const auto& item : g.batchItems) {
+        if (item.blocked) {
+            ++blocked;
+            continue;
+        }
+        if (!item.include) {
+            continue;
+        }
         try {
-            auto image = imageio::LoadRGBA(path);
-            const int existing = g.db->findByName(name);
+            auto image = imageio::LoadRGBA(item.path);
+            const int existing = g.db->findByName(item.targetName);
 
             if (existing >= 0) {
-                g.db->replace(static_cast<size_t>(existing), std::move(image), fileHash(path));
+                g.db->replace(static_cast<size_t>(existing), std::move(image), fileHash(item.path));
                 lastIndex = static_cast<size_t>(existing);
                 ++replaced;
+                if (item.viaAffiliate) {
+                    ++viaAffiliate;
+                }
             }
             else {
-                lastIndex = g.db->add(name, std::move(image), fileHash(path));
+                lastIndex = g.db->add(item.name, std::move(image), fileHash(item.path));
                 ++added;
             }
         }
@@ -1443,6 +1761,7 @@ void commandDropBatch(const std::vector<std::filesystem::path>& paths) {
             lastError = ex.what();
         }
     }
+    cancelBatch();
 
     if (replaced + added > 0) {
         g.dirty = true;
@@ -1458,6 +1777,12 @@ void commandDropBatch(const std::vector<std::filesystem::path>& paths) {
     if (ignored > 0) {
         status += " | " + std::to_string(ignored) + " " + tr(g.language, TextId::DropIgnored);
     }
+    if (viaAffiliate > 0) {
+        status += " | " + std::to_string(viaAffiliate) + " " + tr(g.language, TextId::AffiliateRedirected);
+    }
+    if (blocked > 0) {
+        status += " | " + std::to_string(blocked) + " " + tr(g.language, TextId::AffiliateSkipped);
+    }
     if (failed > 0) {
         status += " | " + std::to_string(failed) + " " + tr(g.language, TextId::BatchFailed);
     }
@@ -1465,6 +1790,154 @@ void commandDropBatch(const std::vector<std::filesystem::path>& paths) {
 
     if (failed > 0) {
         errorBox(lastError);
+    }
+}
+
+// Same table style as the texture list: Name / Size / State, header row stays in place.
+void drawBatchTable(ImVec2 tableSize) {
+    constexpr ImGuiTableFlags tableFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
+
+    if (!ImGui::BeginTable("##batchtable", 4, tableFlags, tableSize)) {
+        return;
+    }
+
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("##batchinclude", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoHeaderLabel | ImGuiTableColumnFlags_NoResize, 30.0f);
+    ImGui::TableSetupColumn(tr(g.language, TextId::Name), ImGuiTableColumnFlags_WidthStretch, 2.1f);
+    ImGui::TableSetupColumn(tr(g.language, TextId::Size), 0, 1.6f);
+    ImGui::TableSetupColumn(tr(g.language, TextId::State), 0, 0.9f);
+    ImGui::TableHeadersRow();
+
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(g.batchItems.size()));
+    while (clipper.Step()) {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+            const size_t i = static_cast<size_t>(row);
+            BatchItem& item = g.batchItems[i];
+
+            ImGui::TableNextRow();
+            ImGui::PushID(static_cast<int>(i));
+
+            ImGui::TableSetColumnIndex(0);
+            ImGui::BeginDisabled(item.blocked);
+            ImGui::Checkbox("##batchrow", &item.include);
+            ImGui::EndDisabled();
+
+            ImGui::TableSetColumnIndex(1);
+            const std::string nameText = item.viaAffiliate ? item.name + "  >  " + item.targetName : item.name;
+            ImGui::TextUnformatted(nameText.c_str());
+            if (ImGui::IsItemHovered()) {
+                std::string tip;
+                if (item.blockedDuplicate) {
+                    tip = std::string(tr(g.language, TextId::BatchDuplicateHint)) + " " + item.targetName;
+                }
+                else if (item.blocked) {
+                    tip = std::string(tr(g.language, TextId::BatchBlockedHint)) + " " + item.targetName;
+                }
+                else if (item.viaAffiliate) {
+                    tip = std::string(tr(g.language, TextId::BatchViaTip)) + " " + item.targetName;
+                }
+                else {
+                    tip = narrowUtf8(item.path.wstring());
+                }
+                ImGui::SetTooltip("%s", tip.c_str());
+            }
+
+            ImGui::TableSetColumnIndex(2);
+            std::string sizeText = item.newWidth != 0 ? std::to_string(item.newWidth) + " x " + std::to_string(item.newHeight) : "?";
+            const bool differs = item.replaces && !item.blocked && item.newWidth != 0 &&
+                                 (item.newWidth != item.currentWidth || item.newHeight != item.currentHeight);
+            if (differs) {
+                sizeText = std::to_string(item.currentWidth) + " x " + std::to_string(item.currentHeight) + "  >  " + sizeText + " *";
+            }
+            ImGui::TextUnformatted(sizeText.c_str());
+            if (differs && ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", tr(g.language, TextId::BatchSizeDiffers));
+            }
+
+            ImGui::TableSetColumnIndex(3);
+            ImGui::TextUnformatted(item.blocked ? tr(g.language, TextId::BatchBlocked)
+                                                : (item.viaAffiliate ? tr(g.language, TextId::BatchViaAffiliate)
+                                                                     : (item.replaces ? tr(g.language, TextId::ModifiedState) : tr(g.language, TextId::NewState))));
+
+            ImGui::PopID();
+        }
+    }
+
+    ImGui::EndTable();
+}
+
+// Confirmation window for a bulk add/replace. Built like the main window's panels: a section
+// header, the same list table, plain buttons.
+void drawBatchConfirm() {
+    const std::string popupId = std::string(tr(g.language, TextId::DropConfirmTitle)) + "###BatchConfirm";
+    if (g.batchOpenRequested) {
+        ImGui::OpenPopup(popupId.c_str());
+        g.batchOpenRequested = false;
+    }
+    if (!g.batchActive) {
+        return;
+    }
+
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(760.0f, viewport->Size.x * 0.92f), std::min(540.0f, viewport->Size.y * 0.88f)), ImGuiCond_Appearing);
+
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
+    const bool visible = ImGui::BeginPopupModal(popupId.c_str(), nullptr, flags);
+    ImGui::PopStyleColor();
+    if (!visible) {
+        cancelBatch();
+        return;
+    }
+
+    size_t replaceCount = 0;
+    size_t newCount = 0;
+    size_t blockedCount = 0;
+    for (const auto& item : g.batchItems) {
+        if (item.blocked) {
+            ++blockedCount;
+        }
+        else if (item.include) {
+            (item.replaces ? replaceCount : newCount) += 1;
+        }
+    }
+
+    ImGui::SeparatorText(tr(g.language, TextId::DropConfirmTitle));
+
+    std::string summary = std::string(tr(g.language, TextId::BatchWillReplace)) + ": " + std::to_string(replaceCount) +
+                          "  |  " + tr(g.language, TextId::BatchWillAdd) + ": " + std::to_string(newCount);
+    if (blockedCount > 0) {
+        summary += "  |  " + std::string(tr(g.language, TextId::BatchBlocked)) + ": " + std::to_string(blockedCount);
+    }
+    if (g.batchIgnored > 0) {
+        summary += "  |  " + std::to_string(g.batchIgnored) + " " + tr(g.language, TextId::DropIgnored);
+    }
+    ImGui::TextDisabled("%s", summary.c_str());
+
+    constexpr float buttonsHeight = 38.0f;
+    drawBatchTable(ImVec2(0.0f, ImGui::GetContentRegionAvail().y - buttonsHeight));
+
+    ImGui::BeginDisabled(replaceCount + newCount == 0);
+    const std::string applyLabel = std::string(tr(g.language, TextId::BatchApply)) + " (" + std::to_string(replaceCount + newCount) + ")";
+    const bool apply = ImGui::Button(applyLabel.c_str());
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button(tr(g.language, TextId::BatchCancel)) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", tr(g.language, TextId::BatchRowHint));
+
+    if (apply || cancel) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+
+    if (apply) {
+        g.applyBatchRequested = true; // applied at the start of the next frame (see drawUI)
+    }
+    else if (cancel) {
+        cancelBatch();
     }
 }
 
@@ -1481,8 +1954,8 @@ void handleDropFiles(WPARAM wParam) {
     }
     DragFinish(drop);
 
-    if (paths.empty()) {
-        return;
+    if (paths.empty() || g.batchActive) {
+        return; // nothing dropped, or the bulk confirmation window is open
     }
 
     if (paths.size() == 1) {
@@ -1502,6 +1975,9 @@ void handleDropFiles(WPARAM wParam) {
 }
 
 bool handleShortcut(WPARAM key) {
+    if (g.batchActive) {
+        return false; // the confirmation window is modal
+    }
     const bool ctrlPressed = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     const bool shiftPressed = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
@@ -1523,6 +1999,10 @@ bool handleShortcut(WPARAM key) {
     }
     if (ctrlPressed && shiftPressed && key == 'S') {
         commandSaveAs();
+        return true;
+    }
+    if (ctrlPressed && !shiftPressed && key == 'S') {
+        commandSave();
         return true;
     }
     if (ctrlPressed && key == 'A' && !ImGui::GetIO().WantTextInput) {
