@@ -287,7 +287,6 @@ pvrtc decode is not implemented
 edited textures are always written as rgba8888
 mip generation inside output texdb is not implemented for edited textures, mipmode is set to 0
 databases with dat larger than 4 GiB are not supported
-save as requires another output folder; save overwrites the database in place (keeping .bak copies of the originals)
 png= is only a fingerprint of the imported file, its exact rule is not verified
 ```
 
