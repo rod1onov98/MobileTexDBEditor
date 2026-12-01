@@ -4,8 +4,13 @@
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 
+// CMake already defines these on the command line (target_compile_definitions).
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <Windows.h>
 #include <d3d11.h>
 #include <commdlg.h>

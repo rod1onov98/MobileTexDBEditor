@@ -104,6 +104,11 @@ std::optional<std::string> getProperty(const std::string& line, const std::strin
             }
         }
         std::size_t begin = pos + needle.size();
+        // "key=value with spaces" : the whole key=value token is quoted, so the value runs to the closing quote.
+        if (pos > 0 && line[pos - 1] == '"') {
+            const auto end = line.find('"', begin);
+            return end == std::string::npos ? line.substr(begin) : line.substr(begin, end - begin);
+        }
         if (begin < line.size() && line[begin] == '"') {
             const auto end = line.find('"', begin + 1);
             if (end == std::string::npos) {
@@ -1272,6 +1277,152 @@ ImageRGBA TextureDatabase::decode(std::size_t index, std::string* sourceDescript
     throw std::runtime_error(errors.empty() ? "Texture cannot be decoded" : errors);
 }
 
+namespace {
+
+// Box-filters `src` down to w x h (both >= 1). Used for the small mip stored in a .tmb record.
+ImageRGBA shrinkImage(const ImageRGBA& src, uint32_t w, uint32_t h) {
+    ImageRGBA out;
+    out.width = w;
+    out.height = h;
+    out.pixels.assign(static_cast<std::size_t>(w) * h * 4, 0);
+    const auto span = [](uint32_t i, uint32_t n, uint32_t srcN, uint32_t& from, uint32_t& to) {
+        from = static_cast<uint32_t>(static_cast<uint64_t>(i) * srcN / n);
+        to = std::max(from + 1, static_cast<uint32_t>(static_cast<uint64_t>(i + 1) * srcN / n));
+    };
+    for (uint32_t y = 0; y < h; ++y) {
+        uint32_t y0 = 0;
+        uint32_t y1 = 0;
+        span(y, h, src.height, y0, y1);
+        for (uint32_t x = 0; x < w; ++x) {
+            uint32_t x0 = 0;
+            uint32_t x1 = 0;
+            span(x, w, src.width, x0, x1);
+            uint64_t sum[4]{};
+            for (uint32_t yy = y0; yy < y1; ++yy) {
+                for (uint32_t xx = x0; xx < x1; ++xx) {
+                    const std::size_t s = (static_cast<std::size_t>(yy) * src.width + xx) * 4;
+                    for (std::size_t c = 0; c < 4; ++c) {
+                        sum[c] += src.pixels[s + c];
+                    }
+                }
+            }
+            const uint64_t n = static_cast<uint64_t>(y1 - y0) * (x1 - x0);
+            const std::size_t d = (static_cast<std::size_t>(y) * w + x) * 4;
+            for (std::size_t c = 0; c < 4; ++c) {
+                out.pixels[d + c] = static_cast<uint8_t>((sum[c] + n / 2) / n);
+            }
+        }
+    }
+    return out;
+}
+
+// Rebuilds a PS3 .tmb file so it matches the entries that will be saved. One record per
+// non-affiliate texture, in TXT order, each a 16-byte header (hash, encoding, width,
+// 2 x height, stored size, RLE word) followed by the smallest mip. Unchanged records are
+// copied byte for byte; a replaced texture gets a new small mip from its new image; a
+// deleted texture's record is dropped; an added texture's record is appended.
+void writeTmb(const PlatformInfo& p, const std::filesystem::path& outPath, const std::vector<TextureEntry>& allEntries,
+              const std::vector<const TextureEntry*>& finalEntries) {
+    const auto orig = readAll(p.tmbPath);
+    struct Record {
+        std::size_t pos{};
+        std::size_t size{};
+        uint16_t hash{};
+        uint16_t enc{};
+    };
+    std::vector<Record> records;
+    for (std::size_t pos = 0; pos < orig.size();) {
+        if (orig.size() - pos < 16) {
+            throw std::runtime_error("Malformed TMB (truncated record header): " + p.tmbPath.string());
+        }
+        const uint32_t stored = rd32(orig.data() + pos + 8, p.endian);
+        if (stored < 4 || stored > orig.size() - pos - 12) {
+            throw std::runtime_error("Malformed TMB (record size): " + p.tmbPath.string());
+        }
+        records.push_back({pos, 12 + static_cast<std::size_t>(stored), rd16(orig.data() + pos, p.endian), rd16(orig.data() + pos + 2, p.endian)});
+        pos += 12 + static_cast<std::size_t>(stored);
+    }
+
+    // Original (non-affiliate) textures map one-to-one, in order, onto the TMB records.
+    constexpr std::size_t none = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> recordOf(p.offsets.size(), none);
+    std::size_t next = 0;
+    for (std::size_t i = 0; i < p.offsets.size(); ++i) {
+        if (p.offsets[i] < 0) {
+            continue;
+        }
+        if (next >= records.size()) {
+            break;
+        }
+        recordOf[i] = next++;
+    }
+    if (next != records.size()) {
+        throw std::runtime_error("TMB record count mismatch for " + p.tag + ": " + p.tmbPath.string());
+    }
+    for (std::size_t i = 0; i < p.offsets.size(); ++i) {
+        if (recordOf[i] != none && records[recordOf[i]].hash != TextureDatabase::hash16(allEntries.at(i).name)) {
+            throw std::runtime_error("TMB hash mismatch for '" + allEntries.at(i).name + "' (" + p.tag + ")");
+        }
+    }
+
+    std::ostringstream out(std::ios::binary);
+    for (const TextureEntry* ep : finalEntries) {
+        const auto& e = *ep;
+        const bool originalAffiliate = e.originalIndex >= 0 && p.offsets.at(static_cast<std::size_t>(e.originalIndex)) < 0;
+        if (!e.replacement && originalAffiliate) {
+            continue; // affiliates have no record
+        }
+        if (!e.replacement) {
+            if (e.originalIndex < 0) {
+                throw std::runtime_error("Internal error: new texture without replacement image");
+            }
+            const auto& r = records.at(recordOf.at(static_cast<std::size_t>(e.originalIndex)));
+            out.write(reinterpret_cast<const char*>(orig.data() + r.pos), static_cast<std::streamsize>(r.size));
+            continue;
+        }
+
+        // Same kind of small mip as the record it replaces; new textures use DXT as the DAT does.
+        const bool hadRecord = e.originalIndex >= 0 && recordOf.at(static_cast<std::size_t>(e.originalIndex)) != none;
+        const uint16_t origEnc = hadRecord ? records[recordOf[static_cast<std::size_t>(e.originalIndex)]].enc : uint16_t{0};
+        if (hadRecord && origEnc != ENC_RGBA8888 && origEnc != ENC_DXT1 && origEnc != ENC_DXT5) {
+            throw std::runtime_error("Unsupported TMB record encoding for '" + e.name + "'");
+        }
+        const auto& img = *e.replacement;
+        uint16_t enc = ENC_RGBA8888;
+        uint32_t w = 1;
+        uint32_t h = 1;
+        std::vector<uint8_t> payload;
+        if (!hadRecord || origEnc != ENC_RGBA8888) {
+            enc = img.hasAlpha() ? ENC_DXT5 : ENC_DXT1;
+            w = 8;
+            h = 8;
+            payload = encodeDxtLevel(shrinkImage(img, w, h), enc == ENC_DXT5);
+        } else {
+            payload = shrinkImage(img, w, h).pixels;
+        }
+        wr16(out, TextureDatabase::hash16(e.name), p.endian);
+        wr16(out, enc, p.endian);
+        wr16(out, static_cast<uint16_t>(w), p.endian);
+        wr16(out, static_cast<uint16_t>(h * 2), p.endian); // height field = 2 x height, mip bit 0
+        wr32(out, static_cast<uint32_t>(payload.size()) + 4, p.endian);
+        wr32(out, 0, p.endian); // RLE word 0: stored raw
+        out.write(reinterpret_cast<const char*>(payload.data()), static_cast<std::streamsize>(payload.size()));
+    }
+
+    const std::string bytes = out.str();
+    std::ofstream f(outPath, std::ios::binary | std::ios::trunc);
+    if (!f) {
+        throw std::runtime_error("Cannot create output TMB: " + outPath.string());
+    }
+    f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    f.close();
+    if (!f) {
+        throw std::runtime_error("Failed writing TMB: " + outPath.string());
+    }
+}
+
+} // namespace
+
 void TextureDatabase::saveAs(const std::filesystem::path& outputDir) const {
     if (m_platforms.empty()) {
         throw std::runtime_error("Database has no platform files");
@@ -1460,6 +1611,17 @@ void TextureDatabase::saveAs(const std::filesystem::path& outputDir) const {
     }
     tf.close();
 
+    // PS3 .tmb files list every texture, so they are rebuilt to follow the saved entries.
+    std::vector<std::string> rebuiltTmb;
+    for (const auto& p : m_platforms) {
+        if (!isPs3(p) || !std::filesystem::exists(p.tmbPath)) {
+            continue;
+        }
+        const auto name = p.tmbPath.filename();
+        writeTmb(p, out / name, m_entries, finalEntries);
+        rebuiltTmb.push_back(name.string());
+    }
+
     const std::string prefix = lowerAscii(m_baseName) + ".";
     for (const auto& de : std::filesystem::directory_iterator(m_sourceDir)) {
         if (!de.is_regular_file()) {
@@ -1467,6 +1629,9 @@ void TextureDatabase::saveAs(const std::filesystem::path& outputDir) const {
         }
         const auto fn = de.path().filename().string();
         const auto lfn = lowerAscii(fn);
+        if (std::find(rebuiltTmb.begin(), rebuiltTmb.end(), fn) != rebuiltTmb.end()) {
+            continue;
+        }
         if (startsWith(lfn, prefix) && endsWith(lfn, ".tmb")) {
             std::error_code ec;
             std::filesystem::copy_file(de.path(), out / de.path().filename(), std::filesystem::copy_options::overwrite_existing, ec);
