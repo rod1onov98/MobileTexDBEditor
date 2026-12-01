@@ -1384,9 +1384,9 @@ void writeTmb(const PlatformInfo& p, const std::filesystem::path& outPath, const
         // Same kind of small mip as the record it replaces; new textures use DXT as the DAT does.
         const bool hadRecord = e.originalIndex >= 0 && recordOf.at(static_cast<std::size_t>(e.originalIndex)) != none;
         const uint16_t origEnc = hadRecord ? records[recordOf[static_cast<std::size_t>(e.originalIndex)]].enc : uint16_t{0};
-        if (hadRecord && origEnc != ENC_RGBA8888 && origEnc != ENC_DXT1 && origEnc != ENC_DXT5) {
-            throw std::runtime_error("Unsupported TMB record encoding for '" + e.name + "'");
-        }
+        // Any original encoding other than RGBA8888 (DXT1/DXT5, but also RGB565, RGBA4444, PVRTC or
+        // anything unknown) is replaced by a DXT small mip, the same way the DAT record is rewritten
+        // for PS3. The record header carries its own encoding, so the old one need not be reproduced.
         const auto& img = *e.replacement;
         uint16_t enc = ENC_RGBA8888;
         uint32_t w = 1;
