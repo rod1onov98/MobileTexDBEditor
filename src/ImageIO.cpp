@@ -1,13 +1,20 @@
 #include "ImageIO.h"
 
+// CMake already defines these on the command line (target_compile_definitions).
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <Windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -75,6 +82,28 @@ texdb::ImageRGBA LoadRGBA(const std::filesystem::path& file) {
     return out;
 }
 
+std::optional<std::pair<std::uint32_t, std::uint32_t>> ReadSize(const std::filesystem::path& file) {
+    try {
+        auto f = factory();
+        ComPtr<IWICBitmapDecoder> decoder;
+        if (FAILED(f->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder))) {
+            return std::nullopt;
+        }
+        ComPtr<IWICBitmapFrameDecode> frame;
+        if (FAILED(decoder->GetFrame(0, &frame))) {
+            return std::nullopt;
+        }
+        UINT w = 0, h = 0;
+        if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0) {
+            return std::nullopt;
+        }
+        return std::make_pair(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+    }
+    catch (...) {
+        return std::nullopt;
+    }
+}
+
 void SavePNG(const std::filesystem::path& file, const texdb::ImageRGBA& image) {
     if (!image.valid()) {
         throw std::runtime_error("Invalid RGBA image");
@@ -122,10 +151,26 @@ void SavePNG(const std::filesystem::path& file, const texdb::ImageRGBA& image) {
         throw hrError("Cannot set PNG pixel format", hr);
     }
 
+    // The PNG encoder has no RGBA format: SetPixelFormat switches `fmt` to the closest one it
+    // supports (32bppBGRA). Write the pixels in whatever format it actually chose, otherwise
+    // red and blue end up swapped.
+    std::vector<BYTE> converted;
+    const BYTE* source = image.pixels.data();
+    if (IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGRA)) {
+        converted.assign(image.pixels.begin(), image.pixels.end());
+        for (std::size_t i = 0; i + 3 < converted.size(); i += 4) {
+            std::swap(converted[i], converted[i + 2]);
+        }
+        source = converted.data();
+    }
+    else if (!IsEqualGUID(fmt, GUID_WICPixelFormat32bppRGBA)) {
+        throw std::runtime_error("PNG encoder does not support an RGBA8 compatible pixel format");
+    }
+
     const UINT stride = image.width * 4u;
     hr = frame->WritePixels(image.height, stride,
                             static_cast<UINT>(image.pixels.size()),
-                            const_cast<BYTE*>(image.pixels.data()));
+                            const_cast<BYTE*>(source));
     if (FAILED(hr)) {
         throw hrError("Cannot write PNG pixels", hr);
     }

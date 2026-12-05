@@ -1,7 +1,7 @@
 # MobileTexDBEditor
-editor for renderware texture databases used by gta sa mobile / samp mobile clients.
+editor for renderware texture databases used by gta sa mobile / samp mobile clients / ps3 game port.
 
-made mostly for editing mobile `.txt/.dat/.toc` texture databases without converting whole pack through random android tools every time you need to replace one texture.
+made mostly for editing mobile `.txt/.dat/.toc/.tmb/.sz` texture databases without converting whole pack through random android tools every time you need to replace one texture.
 
 ui is fully rewritten to dear imgui + directx11. english is enabled by default, russian can be switched at any moment from language menu.
 
@@ -55,10 +55,10 @@ available operations:
 
 ```text
 open database
-replace selected texture
-add new texture
-export selected texture to png
-delete selected texture
+replace selected texture(s)
+add new texture(s)
+export selected texture(s) to png
+delete selected texture(s)
 save rebuilt database to another folder
 ```
 
@@ -198,4 +198,4 @@ mip generation inside output texdb is not implemented for edited textures, mipmo
 save as requires another output folder and will not overwrite original database
 ```
 
-writing everything as rgba8888 is intentional for now. it gives predictable result for custom samp mobile ui / loading textures and doesn't introduce extra dxt compression artifacts, but database can become bigger if you replace many compressed textures.
+edited textures are re-encoded in their original format where an encoder exists (DXT1/DXT5 implemented), so replacing a compressed texture keeps the database compressed instead of inflating every edited record to raw RGBA.
